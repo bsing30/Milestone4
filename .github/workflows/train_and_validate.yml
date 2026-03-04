@@ -1,0 +1,53 @@
+# Milestone 3: Train and Validate
+# Runs preprocessing, training with MLflow tracking, and quality gate.
+
+name: Train and Validate
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  train-and-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Preprocess data
+        run: python preprocess.py
+
+      - name: Train model and log to MLflow
+        env:
+          MLFLOW_TRACKING_URI: ${{ github.workspace }}/mlruns
+          DATA_DIR: ${{ github.workspace }}/data
+          RUN_ID_FILE: ${{ github.workspace }}/data/latest_run_id.txt
+        run: |
+          python train.py --max-iter 150 --C 1.0
+
+      - name: Validate model (quality gate)
+        env:
+          MLFLOW_TRACKING_URI: ${{ github.workspace }}/mlruns
+          MIN_ACCURACY: "0.70"
+          MIN_F1: "0.65"
+        run: |
+          python model_validation.py
+
+      - name: Upload MLflow runs (artifact)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mlruns
+          path: mlruns/
+          retention-days: 7
