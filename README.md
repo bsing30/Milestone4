@@ -1,125 +1,91 @@
-# Milestone 3: Workflow Automation & Experiment Tracking
+## Milestone 4 — Distributed Feature Engineering (Module 5)
 
-IDS 568 / MLOps — Airflow DAG, MLflow tracking, and CI/CD with quality gates.
+This repository contains a **reproducible synthetic data generator** and a **feature engineering pipeline** with:
 
-## Repository layout
+- **Local baseline** (pandas)
+- **Distributed pipeline** (Spark / PySpark)
 
-- **`dags/train_pipeline.py`** — Airflow DAG: `preprocess_data` → `train_model` → `register_model`
-- **`preprocess.py`** — Data generation and versioned preprocessing (idempotent)
-- **`train.py`** — Training script with MLflow logging (params, metrics, artifacts, model hash)
-- **`register_model.py`** — Registers model to MLflow registry and transitions to Staging
-- **`model_validation.py`** — Quality gate: fails CI if accuracy/F1 below thresholds
-- **`.github/workflows/train_and_validate.yml`** — CI: install → preprocess → train → validate
+All deliverables are at the **repo root**, as required.
 
-## Setup
+### Files
 
-### 1. Python environment
+- `generate_data.py`: creates synthetic tabular data (10M+ rows supported) with **seeded randomness**
+- `pipeline.py`: runs **local vs distributed** feature engineering and writes outputs + metrics
+- `REPORT.md`: performance + architecture analysis template (fill in numbers from your runs)
+- `requirements.txt`: Python dependencies
+- `config.yaml`: default configuration
 
-```bash
-python -m venv venv
-source venv/bin/activate   # or: venv\Scripts\activate on Windows
-pip install -r requirements.txt
-```
+### Setup
 
-### 2. Airflow (local)
+Create a virtualenv (recommended) and install deps.
 
 ```bash
-pip install apache-airflow
-airflow db init
-airflow users create --username admin --password admin \
-  --firstname Admin --lastname User --role Admin --email admin@example.com
-# In one terminal:
-airflow webserver --port 8080
-# In another:
-airflow scheduler
+python3 -m venv .venv
+source .venv/bin/activate
+pip install --trusted-host pypi.org --trusted-host files.pythonhosted.org --trusted-host pypi.python.org -r requirements.txt
 ```
 
-Ensure the project root (this directory) is on `PYTHONPATH` or that Airflow is started from this directory so the DAG can import `preprocess`, `train`, and `register_model`.
+### Java requirement (for Spark)
 
-### 3. MLflow (local)
+The distributed pipeline uses **Spark**, which requires **Java**.
+
+- Install **Temurin JDK 17** (or newer)
+- Ensure `java -version` works
+- Set `JAVA_HOME` if needed:
 
 ```bash
-pip install mlflow
-# Optional: start UI
-mlflow server --host 0.0.0.0 --port 5000
-# Set for remote: export MLFLOW_TRACKING_URI=http://localhost:5000
+export JAVA_HOME=$(/usr/libexec/java_home)
 ```
 
-By default, runs are stored in `./mlruns`.
+### Generate data
 
-## How to run the pipeline
-
-### Option A: Run without Airflow (scripts only)
+Small sanity run:
 
 ```bash
-python preprocess.py
-python train.py --max-iter 150 --C 1.0
-python model_validation.py
-python register_model.py
+python3 generate_data.py --rows 1000 --seed 42 --output data_out --format parquet
 ```
 
-### Option B: Run via Airflow
-
-1. Start Airflow webserver and scheduler (see Setup).
-2. Open http://localhost:8080 and trigger the DAG **train_pipeline**.
-3. Tasks run in order: `preprocess_data` → `train_model` → `register_model`.
-
-### Option C: CI (GitHub Actions)
-
-Push to `main`/`master` (or open a PR). The workflow:
-
-1. Installs dependencies from `requirements.txt`
-2. Runs `preprocess.py`
-3. Runs `train.py` (logs to MLflow in `mlruns/`)
-4. Runs `model_validation.py` (quality gate: fails if accuracy &lt; 0.70 or F1 &lt; 0.65)
-5. Uploads `mlruns/` as an artifact
-
-## DAG idempotency and lineage
-
-- **Idempotency:** Preprocessing uses a deterministic data version (hash of config). Re-running produces the same `data/processed/<version>/` outputs. Training and registration use that version and log it to MLflow, so re-runs are traceable and repeatable.
-- **Lineage:** Each run logs `data_version`, hyperparameters (`max_iter`, `C`), and a `model_sha256` tag. The model registry stores staged versions (None → Staging → Production) with descriptions.
-
-## CI-based model governance
-
-- Every push/PR runs the **train_and_validate** workflow.
-- The pipeline **fails** if `model_validation.py` exits with code 1 (metrics below `MIN_ACCURACY` / `MIN_F1`).
-- Thresholds are configurable via env: `MIN_ACCURACY`, `MIN_F1` (defaults 0.70, 0.65).
-- No model is registered in CI; the DAG (or manual run) performs registration and staging.
-
-## Experiment tracking
-
-- **Experiment name:** `milestone3_experiment`.
-- **Logged:** params (e.g. `data_version`, `max_iter`, `C`), metrics (`accuracy`, `f1_score`), model artifact, and tag `model_sha256`.
-- **Registry:** Model name `milestone3_classifier`; versions are transitioned to Staging (and optionally Production) via `register_model.py` or MLflow UI.
-
-To generate **5+ runs** for the report (varying hyperparameters):
+Benchmark run (10M rows):
 
 ```bash
-python preprocess.py
-for C in 0.1 0.5 1.0 2.0 5.0; do
-  python train.py --C $C --max-iter 100
-done
-# Then use MLflow UI or API to compare runs and promote one to Production.
+python3 generate_data.py --rows 10000000 --seed 42 --output data_out --format parquet
 ```
 
-## Operational notes
+Reproducibility check:
 
-### Retry and failure handling
+```bash
+python3 generate_data.py --rows 100 --seed 42 --output run1
+python3 generate_data.py --rows 100 --seed 42 --output run2
+diff -r run1 run2
+```
 
-- **DAG:** `default_args` set `retries=2`, `retry_delay=timedelta(minutes=2)`, and `on_failure_callback` to log failures. Extend the callback for Slack/email if needed.
-- **Scripts:** Preprocess/train/register use normal Python exceptions; CI fails on non-zero exit from `model_validation.py`.
+### Run the pipeline (local + distributed)
 
-### Monitoring and alerting
+Small sanity run:
 
-- Use Airflow UI to monitor DAG and task status and logs.
-- For production: add Airflow alerts (e.g. on DAG failure), MLflow monitoring, and metric dashboards (e.g. accuracy over runs).
+```bash
+python3 pipeline.py --mode both --input data_out --output features_out --format parquet --local-rows-cap 10000
+```
 
-### Rollback
+If Spark/Java is not installed yet, you can still run the local baseline:
 
-- **Model:** In MLflow Model Registry, transition the previous production version back to **Production** and the current one to **Archived** (or Staging).
-- **Data:** Data is versioned under `data/processed/<version>/`. To “rollback” data, point training to a previous version (e.g. pass `--data-version` to `train.py`).
-- **Code:** Revert the repo to a previous commit and re-run the DAG or CI.
+```bash
+python3 pipeline.py --mode local --input data_out --output features_out --format parquet --local-rows-cap 10000
+```
 
----
+Benchmark run:
 
-See **lineage_report.md** for run comparisons and production candidate justification.
+```bash
+python3 pipeline.py --mode both --input data_out --output features_out --format parquet --local-rows-cap 1000000
+```
+
+Outputs:
+
+- `features_out/local_features.parquet`
+- `features_out/spark_features/` (Parquet directory)
+- `features_out/metrics.json` (runtime + config)
+
+### Notes for REPORT.md
+
+Use `features_out/metrics.json` to fill in runtime numbers. For Spark-specific metrics (shuffle, memory, utilization), use the **Spark UI** while the job runs and include screenshots in `REPORT.md` if required.
+

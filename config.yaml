@@ -1,0 +1,20 @@
+data:
+  # Default row counts. Use CLI flags to override.
+  rows_small: 1000
+  rows_benchmark: 10000000
+  output_dir: data_out
+  format: parquet   # parquet or csv
+  seed: 42
+
+pipeline:
+  input_dir: data_out
+  output_dir: features_out
+  spark:
+    master: local[*]
+    shuffle_partitions: 200
+    partitions: 200
+  features:
+    numeric_cols: ["x1", "x2", "x3", "x4", "x5"]
+    categorical_cols: ["cat1", "cat2", "cat3"]
+    label_col: "label"
+
